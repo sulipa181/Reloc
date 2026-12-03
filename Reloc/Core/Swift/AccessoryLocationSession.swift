@@ -18,6 +18,9 @@ public struct ProtocolEvent: Identifiable, Sendable {
 public struct SessionSnapshot: Equatable, Sendable {
     public var isRunning: Bool = false
     public var mode: SessionMode = .send
+    /// Diagnostic only. Mirrors the last phase entered by the session so callers can tell
+    /// *where* the pipeline stalled without re-deriving it from the boolean flags.
+    public var phase: SessionPhase = .idle
     public var linkReady: Bool = false
     public var identified: Bool = false
     public var authenticated: Bool = false
@@ -31,6 +34,34 @@ public struct SessionSnapshot: Equatable, Sendable {
 public enum SessionMode: String, Sendable {
     case probe
     case send
+}
+
+/// Diagnostic phase of the accessory pipeline. Observational only — nothing in the session
+/// reads this to make decisions, so adding/moving a call cannot change behaviour.
+///
+/// The order below is the real startup order; a session that stalls will report the last
+/// phase it successfully entered, which points at the code region that failed.
+public enum SessionPhase: String, Sendable, Equatable {
+    /// No transport yet (idle, or between reconnect attempts).
+    case idle
+    /// Virtual accessory transport created, socket open.
+    case transportReady
+    /// iAP2 SYN/SYN-ACK completed.
+    case linkReady
+    /// 0x1D02 IdentificationAccepted received.
+    case identified
+    /// 0xAA05 AuthenticationSucceeded received (MFi handshake done).
+    case authenticated
+    /// 0xFFFA StartLocationInformation received; NMEA sentence set known.
+    case subscribed
+    /// First NMEA frame sent and ACKed; steady-state streaming.
+    case streaming
+    /// Reconnect backoff sleep, waiting to retry.
+    case backingOff
+    /// Stop requested; degrading accuracy and detaching the accessory.
+    case stopping
+    /// Terminal failure (ABI mismatch, identification rejection, auth failure).
+    case failed
 }
 
 public struct SessionConfiguration: Sendable {
@@ -86,6 +117,9 @@ public final class AccessoryLocationSession {
     private var cancelled = false
     private var wakeReconnectRequested = false
     private var runGeneration: UInt64 = 0
+    /// Diagnostic phase tracking (guarded by `stateLock`). Never read by control flow.
+    private var currentPhase: SessionPhase = .idle
+    private var phaseEnteredAt: TimeInterval = 0
     private var activeLink: IAP2Link?
     private var activeSocket: RLStreamSocket?
     private var activeVirtualTransport: RLVirtualAccessoryTransport?
@@ -373,6 +407,9 @@ public final class AccessoryLocationSession {
                     self.activeVirtualTransport = transport
                     let cancelled = self.cancelled
                     self.stateLock.unlock()
+                    if !cancelled {
+                        self.enterPhase(.transportReady, details: ["attempt": consecutiveFailures + 1])
+                    }
                     defer {
                         transport.close()
                         self.stateLock.lock()
@@ -388,13 +425,16 @@ public final class AccessoryLocationSession {
                     case .completed(let count):
                         finalSnapshot.packetsAcknowledged = count
                         shouldReconnect = false
+                        self.enterPhase(.idle, details: ["reason": "completed", "packets": count])
                     case .fatalError(let message):
                         finalSnapshot.lastError = message
                         shouldReconnect = false
+                        self.enterPhase(.failed, details: ["detail": message])
                     case .reconnectRequested(let reason, let count):
                         finalSnapshot.packetsAcknowledged = count
                         consecutiveFailures = 0
                         reconnectDelay = 0.4
+                        self.enterPhase(.backingOff, details: ["reason": reason, "kind": "reconnect"])
                         self.onReconnecting?()
                         self.emitEvent("virtual_accessory_reconnecting", details: ["reason": reason])
                     case .recoverableError(let message, let didSendPackets, let count):
@@ -407,6 +447,12 @@ public final class AccessoryLocationSession {
                             reconnectDelay = min(30.0, 0.5 * pow(2.0, Double(min(consecutiveFailures - 1, 6))))
                         }
                         self.onReconnecting?()
+                        self.enterPhase(.backingOff, details: [
+                            "reason": message,
+                            "kind": "recoverable",
+                            "did_send_packets": didSendPackets,
+                            "backoff_s": reconnectDelay,
+                        ])
                         self.emitEvent("virtual_accessory_reconnecting", details: [
                             "reason": message,
                             "backoff_s": reconnectDelay,
@@ -420,6 +466,13 @@ public final class AccessoryLocationSession {
                     // with capped exponential backoff so multi-hour sessions self-heal automatically.
                     let isPermanent = nsError.domain == "dev.reloc.virtual-accessory" && nsError.code == 2
                     consecutiveFailures += 1
+                    self.enterPhase(isPermanent ? .failed : .backingOff, details: [
+                        "detail": message,
+                        "attempt": consecutiveFailures,
+                        "code": nsError.code,
+                        "domain": nsError.domain,
+                        "kind": "transport_create",
+                    ])
                     self.emitEvent("virtual_accessory_error", details: [
                         "detail": message,
                         "attempt": consecutiveFailures,
@@ -521,6 +574,42 @@ public final class AccessoryLocationSession {
         return cancelled
     }
 
+    /// Records a phase transition and emits exactly one `session_phase` event per change.
+    ///
+    /// Deliberately assigns no state that control flow reads: this is a pure observer that takes
+    /// `stateLock` only long enough to swap two scalars, then releases it before emitting (emitting
+    /// under the lock would risk re-entrancy through `onEvent`).
+    @discardableResult
+    private func enterPhase(_ phase: SessionPhase, details: [String: Any] = [:]) -> Bool {
+        stateLock.lock()
+        let previous = currentPhase
+        if previous == phase {
+            stateLock.unlock()
+            return false
+        }
+        let generation = runGeneration
+        let now = Self.monotonicNow
+        let dwellMS = phaseEnteredAt > 0 ? Int(max(0, now - phaseEnteredAt) * 1000) : 0
+        currentPhase = phase
+        phaseEnteredAt = now
+        stateLock.unlock()
+
+        var payload = details
+        payload["phase"] = phase.rawValue
+        payload["from"] = previous.rawValue
+        payload["generation"] = Int(generation)
+        payload["dwell_ms"] = dwellMS
+        emitEvent("session_phase", details: payload)
+        return true
+    }
+
+    /// Current diagnostic phase. Safe to call from any thread; used by troubleshooting UIs.
+    public func currentSessionPhase() -> SessionPhase {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return currentPhase
+    }
+
     private func emitEvent(_ name: String, details: [String: Any] = [:], isError: Bool = false) {
         var payload = details
         payload["event"] = name
@@ -568,6 +657,7 @@ public final class AccessoryLocationSession {
         var snapshot = initialSnapshot
         snapshot.isRunning = true
         snapshot.mode = configuration.mode
+        snapshot.phase = .transportReady
         let initialPacketCount = snapshot.packetsAcknowledged
         onSnapshot(snapshot)
 
@@ -586,6 +676,8 @@ public final class AccessoryLocationSession {
         burstMotionPacketsRemaining = 0
         stateLock.unlock()
 
+        enterPhase(.transportReady, details: ["kind": "socket_attached"])
+
         defer {
             link.close()
             stateLock.lock()
@@ -597,7 +689,9 @@ public final class AccessoryLocationSession {
         do {
             try link.handshake()
             snapshot.linkReady = true
+            snapshot.phase = .linkReady
             onSnapshot(snapshot)
+            enterPhase(.linkReady)
 
             let startMonotonic = Self.monotonicNow
             let authDeadline = startMonotonic + 12.0
@@ -690,7 +784,9 @@ public final class AccessoryLocationSession {
 
                     case 0x1D02: // IdentificationAccepted
                         snapshot.identified = true
+                        snapshot.phase = .identified
                         onSnapshot(snapshot)
+                        enterPhase(.identified)
                         emitEvent("identification_accepted")
 
                     case 0x1D03: // IdentificationRejected
@@ -713,7 +809,9 @@ public final class AccessoryLocationSession {
                     case 0xAA05: // AuthenticationSucceeded
                         snapshot.authenticated = true
                         snapshot.lastError = nil
+                        snapshot.phase = .authenticated
                         onSnapshot(snapshot)
+                        enterPhase(.authenticated)
                         emitEvent("authentication_succeeded")
                         onAuthenticated?()
 
@@ -744,7 +842,11 @@ public final class AccessoryLocationSession {
                         stateLock.unlock()
                         triggerFastBurst(seconds: 15.0)
                         snapshot.activeSentences = activeSentences.sorted()
+                        snapshot.phase = .subscribed
                         onSnapshot(snapshot)
+                        enterPhase(.subscribed, details: [
+                            "sentences": snapshot.activeSentences.map(Int.init),
+                        ])
                         emitEvent("location_requested", details: [
                             "sentences": snapshot.activeSentences.map(Int.init),
                             "min_intervals_ms": minIntervalsMsLog,
@@ -759,7 +861,10 @@ public final class AccessoryLocationSession {
                         sawLocationStopped = true
                         activeSentences.removeAll()
                         snapshot.activeSentences = []
+                        // Subscription torn down by iOS: we are authenticated but no longer streaming.
+                        snapshot.phase = .authenticated
                         onSnapshot(snapshot)
+                        enterPhase(.authenticated, details: ["reason": "location_stopped"])
                         emitEvent("location_stopped")
                         onLocationStopped?()
 
@@ -870,6 +975,14 @@ public final class AccessoryLocationSession {
                         snapshot.packetsAcknowledged += 1
                         snapshot.lastError = nil
 
+                        if snapshot.packetsAcknowledged == 1 {
+                            snapshot.phase = .streaming
+                            enterPhase(.streaming, details: [
+                                "sentences": snapshot.activeSentences.map(Int.init),
+                                "interval_s": configuration.intervalSeconds,
+                            ])
+                        }
+
                         // During acquisition (unconfirmed), push every ACK to update the live status pill.
                         // Once confirmed in steady state, throttle pure counter updates to reduce main-thread wakeups.
                         if !confirmed || hadError || snapshot.packetsAcknowledged == 1 || snapshot.packetsAcknowledged % 15 == 0 {
@@ -893,6 +1006,10 @@ public final class AccessoryLocationSession {
                         }
                     }
                 }
+            }
+
+            if isCancelled() {
+                enterPhase(.stopping, details: ["authenticated": snapshot.authenticated])
             }
 
             if isCancelled() && snapshot.authenticated {
@@ -959,6 +1076,11 @@ public final class AccessoryLocationSession {
             let isFatal = message.contains("0xAA04") || message.contains("Identification rejected")
             if isFatal || !keepRunningOnExit {
                 snapshot.lastError = message
+                enterPhase(isFatal ? .failed : .backingOff, details: [
+                    "detail": message,
+                    "kind": "run_error",
+                    "packets": snapshot.packetsAcknowledged,
+                ])
                 emitEvent("error", details: ["detail": message], isError: true)
                 snapshot.isRunning = false
                 onSnapshot(snapshot)

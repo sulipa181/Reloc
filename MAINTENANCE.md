@@ -212,7 +212,42 @@ docs(maintenance): add build troubleshooting
 | 后台被挂起 | `BackgroundKeepAlive`、定位权限、低电量模式、Jetsam |
 | 导入失败 | `GPXCodec`、`CredentialStore`、UTType、安全作用域 |
 
-### 8.3 最小修复
+### 8.3 用 `session_phase` 定位卡点
+
+`AccessoryLocationSession` 里没有显式状态机（状态是十几个被 `stateLock` 保护的独立变量），所以排查时不要靠读代码猜，直接看日志里的阶段事件。
+
+**日志读法**：`ProtocolLogsView` 中过滤 `session_phase`，每条事件的 detail 形如：
+
+```json
+{"phase":"authenticated","from":"identified","generation":3,"dwell_ms":812,
+ "event":"session_phase"}
+```
+
+- `phase` — 当前进入的阶段
+- `from` — 上一个阶段（看出跳转是否合法）
+- `generation` — 本次运行代号；**若错误前后的 generation 变了，说明是老 run 的残留回调在写状态**，不是同一次运行内的逻辑错误
+- `dwell_ms` — 在上一阶段停留了多久（哪个阶段卡住的直接证据）
+
+**阶段与卡点对照**：
+
+| 最后停在哪 | 含义 | 应该去看 |
+| --- | --- | --- |
+| 没有 `transportReady` | 虚拟外设没建起来 | `RLVirtualAccessoryTransport` 的 `dlopen`、ABI 探测、错误码（`code == 2` 为永久失败） |
+| `transportReady` 之后没有 `linkReady` | iAP2 握手失败 | `IAP2Link.handshake()`、SYN/SYN-ACK 超时、socket 读写 |
+| `linkReady` 之后没有 `identified` | 识别没完成 | `0x1D00` 是否收到、`0x1D02`/`0x1D03` 结果 |
+| `identified` 之后没有 `authenticated` | MFi 鉴权失败 | `0xAA00`/`0xAA02`/`0xAA04`、`RLMFiSigner` 与凭据是否匹配 |
+| `authenticated` 之后没有 `subscribed` | iOS 没请求定位 | `0xFFFA` 未到达，通常是外设身份或权限判定问题 |
+| `subscribed` 之后没有 `streaming` | 首帧没发出去/没 ACK | NMEA 生成、`0xFFFB` 发送、链路阻塞 |
+| `streaming` 之后掉回 `backingOff` | 中途被断 | 看 `reason`/`kind`：`transport_create`、`run_error`、`reconnect` |
+| `backingOff` 反复出现 | 重连退避循环 | `consecutiveFailures` 增长、`backoff_s` 是否封顶 30s、外设是否被系统回收 |
+
+注意事项：
+
+- 埋点是**纯观测**，`SessionPhase` 不被任何控制流读取，增删调用不会改变行为。
+- 只在阶段**变化**时发一条事件，稳态运行不会刷屏。
+- 事件经 `Task { @MainActor }` 投递，且带 `session?.id == sessionID` 校验；会话被替换后旧事件会被丢弃，属预期行为。
+
+### 8.4 最小修复
 
 - 先加日志/断言复现，再改逻辑。
 - 优先修根因；如果只能规避，写清触发条件与回滚方式。
