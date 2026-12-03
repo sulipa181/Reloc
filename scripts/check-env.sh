@@ -30,11 +30,22 @@ else
 fi
 
 if command -v xcodebuild >/dev/null 2>&1; then
-  if xcodebuild -version >/dev/null 2>&1; then
-    ok "$(xcodebuild -version | tr '\n' ' ')"
+  XCODE_OUTPUT="$(xcodebuild -version 2>&1 || true)"
+  if printf '%s' "$XCODE_OUTPUT" | grep -qi "license"; then
+    err "Xcode license has not been accepted"
+    printf '          fix: sudo xcodebuild -license accept\n'
+  elif printf '%s' "$XCODE_OUTPUT" | grep -q "Xcode"; then
+    ok "$(printf '%s' "$XCODE_OUTPUT" | tr '\n' ' ')"
   else
     err "xcodebuild cannot run (full Xcode is required)"
-    printf '          fix: install Xcode, then sudo xcode-select -s /Applications/Xcode.app\n'
+    printf '          fix: install Xcode, then sudo xcode-select -s /Applications/Xcode.app/Contents/Developer\n'
+  fi
+
+  if xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
+    ok "Xcode first-launch tasks completed"
+  else
+    err "Xcode first-launch tasks are incomplete"
+    printf '          fix: sudo xcodebuild -runFirstLaunch\n'
   fi
 else
   err "xcodebuild not found"
