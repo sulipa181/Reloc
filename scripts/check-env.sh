@@ -44,8 +44,8 @@ if command -v xcodebuild >/dev/null 2>&1; then
   if xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
     ok "Xcode first-launch tasks completed"
   else
-    err "Xcode first-launch tasks are incomplete"
-    printf '          fix: sudo xcodebuild -runFirstLaunch\n'
+    err "Xcode first-launch tasks are incomplete (license may also be pending)"
+    printf '          fix: sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch\n'
   fi
 else
   err "xcodebuild not found"
