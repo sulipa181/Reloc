@@ -11,8 +11,16 @@ err()  { printf '  [error] %s\n' "$*"; FAIL=1; }
 printf 'Reloc maintenance environment check\n'
 printf 'Repo: %s\n\n' "$ROOT_DIR"
 
-if command -v git >/dev/null 2>&1; then
-  ok "git $(git --version | awk '{print $3}')"
+GIT_BIN=""
+if command -v git >/dev/null 2>&1 && git --version >/dev/null 2>&1; then
+  GIT_BIN="$(command -v git)"
+elif [[ -x /Library/Developer/CommandLineTools/usr/bin/git ]]; then
+  GIT_BIN="/Library/Developer/CommandLineTools/usr/bin/git"
+  warn "system git is blocked until the Xcode license is accepted; using Command Line Tools git"
+fi
+
+if [[ -n "$GIT_BIN" ]]; then
+  ok "git $("$GIT_BIN" --version | awk '{print $3}')"
 else
   err "git not found"
 fi
@@ -29,11 +37,19 @@ else
   err "xcode-select not found"
 fi
 
-if command -v xcodebuild >/dev/null 2>&1; then
-  XCODE_OUTPUT="$(xcodebuild -version 2>&1 || true)"
-  if printf '%s' "$XCODE_OUTPUT" | grep -qi "license"; then
+XB_FULL="/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild"
+
+if command -v xcodebuild >/dev/null 2>&1 || [[ -x "$XB_FULL" ]]; then
+  XB="$XB_FULL"
+  command -v xcodebuild >/dev/null 2>&1 && XB="$(command -v xcodebuild)"
+
+  XCODE_OUTPUT="$("$XB" -version 2>&1 || true)"
+  SDK_OUTPUT="$("$XB" -showsdks 2>&1 || true)"
+
+  if printf '%s' "$SDK_OUTPUT" | grep -qi "license"; then
     err "Xcode license has not been accepted"
-    printf '          fix: sudo xcodebuild -license accept\n'
+    printf '          fix: sudo %s -license accept\n' "$XB"
+    printf '               sudo %s -runFirstLaunch\n' "$XB"
   elif printf '%s' "$XCODE_OUTPUT" | grep -q "Xcode"; then
     ok "$(printf '%s' "$XCODE_OUTPUT" | tr '\n' ' ')"
   else
@@ -41,11 +57,11 @@ if command -v xcodebuild >/dev/null 2>&1; then
     printf '          fix: install Xcode, then sudo xcode-select -s /Applications/Xcode.app/Contents/Developer\n'
   fi
 
-  if xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
+  if "$XB" -checkFirstLaunchStatus >/dev/null 2>&1; then
     ok "Xcode first-launch tasks completed"
   else
     err "Xcode first-launch tasks are incomplete (license may also be pending)"
-    printf '          fix: sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch\n'
+    printf '          fix: sudo %s -license accept && sudo %s -runFirstLaunch\n' "$XB" "$XB"
   fi
 else
   err "xcodebuild not found"
@@ -60,6 +76,17 @@ fi
 
 if [[ -f "$ROOT_DIR/Reloc.xcodeproj/project.pbxproj" ]]; then
   ok "Xcode project present"
+  SCHEME_COUNT=0
+  for candidate in "$ROOT_DIR"/Reloc.xcodeproj/xcshareddata/xcschemes/*.xcscheme \
+                   "$ROOT_DIR"/Reloc.xcodeproj/xcuserdata/*/xcschemes/*.xcscheme; do
+    [[ -f "$candidate" ]] && SCHEME_COUNT=$((SCHEME_COUNT + 1))
+  done
+  if [[ "$SCHEME_COUNT" -gt 0 ]]; then
+    ok "scheme found ($SCHEME_COUNT)"
+  else
+    warn "no .xcscheme in project; build.sh will use -target Reloc"
+    printf '          to get shared schemes: brew install xcodegen && xcodegen generate\n'
+  fi
 else
   err "Reloc.xcodeproj missing"
   printf '          fix: xcodegen generate\n'

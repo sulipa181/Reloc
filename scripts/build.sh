@@ -52,9 +52,26 @@ esac
 
 cd "$ROOT_DIR"
 
-if ! xcodebuild -version >/dev/null 2>&1; then
+# Resolve xcodebuild. The /usr/bin shim can fail if xcode-select points at the
+# Command Line Tools, so fall back to the app bundle explicitly.
+XCODEBUILD=""
+if command -v xcodebuild >/dev/null 2>&1 && xcodebuild -version >/dev/null 2>&1; then
+  XCODEBUILD="$(command -v xcodebuild)"
+elif [[ -x /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild ]] \
+  && /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -version >/dev/null 2>&1; then
+  XCODEBUILD="/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild"
+fi
+
+if [[ -z "$XCODEBUILD" ]]; then
   printf 'xcodebuild is not usable. Install full Xcode and run:\n' >&2
   printf '  sudo xcode-select -s /Applications/Xcode.app\n' >&2
+  exit 1
+fi
+
+if ! "$XCODEBUILD" -showsdks >/dev/null 2>&1; then
+  printf 'xcodebuild cannot list SDKs yet. Most often the license is not accepted:\n' >&2
+  printf '  sudo %s -license accept\n' "$XCODEBUILD" >&2
+  printf '  sudo %s -runFirstLaunch\n' "$XCODEBUILD" >&2
   exit 1
 fi
 
@@ -80,15 +97,31 @@ if [[ "$CLEAN" -eq 1 ]]; then
 fi
 ACTIONS+=(build)
 
+# xcodegen writes shared schemes, but the checked-in project has none. Without a
+# scheme xcodebuild must fall back to -target, which does not accept -destination.
+SCHEME=""
+for candidate in "$ROOT_DIR"/Reloc.xcodeproj/xcshareddata/xcschemes/*.xcscheme \
+                 "$ROOT_DIR"/Reloc.xcodeproj/xcuserdata/*/xcschemes/*.xcscheme; do
+  if [[ -f "$candidate" ]]; then
+    SCHEME="$(basename "$candidate" .xcscheme)"
+    break
+  fi
+done
+
 ARGS=(
   "${ACTIONS[@]}"
   -project Reloc.xcodeproj
-  -scheme Reloc
   -configuration "$CONFIG"
   -sdk "$SDK"
-  -destination "$DESTINATION"
   -derivedDataPath "$DERIVED"
 )
+
+if [[ -n "$SCHEME" ]]; then
+  ARGS+=(-scheme "$SCHEME" -destination "$DESTINATION")
+else
+  ARGS+=(-target Reloc)
+  printf 'Note: no shared scheme found, building -target Reloc instead.\n'
+fi
 
 if [[ "$SIGNED" -eq 0 ]]; then
   ARGS+=(CODE_SIGNING_ALLOWED=NO)
@@ -99,7 +132,7 @@ if [[ "$QUIET" -eq 1 ]]; then
 fi
 
 printf '==> xcodebuild %s\n' "${ARGS[*]}"
-xcodebuild "${ARGS[@]}"
+"$XCODEBUILD" "${ARGS[@]}"
 
 APP_PATH="$DERIVED/Build/Products/${CONFIG}-${SDK}/Reloc.app"
 printf '\n==> Build finished\n'
