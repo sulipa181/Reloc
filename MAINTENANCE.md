@@ -282,6 +282,19 @@ docs(maintenance): add build troubleshooting
 | 18.x | 待填 | 待验证 | | | |
 | 26.x | 待填 | 待验证 | | | |
 
+**当前基线（本机工具链）**：
+
+| 项目 | 值 |
+| --- | --- |
+| Xcode | 27.2 (27B52)，`/Applications/Xcode.app` |
+| 分支 / commit | `maintenance` / `faa9e55` |
+| 上游版本 | v1.0.7（已停更） |
+| Swift | 5.0（`project.yml` 指定） |
+| 部署目标 | iOS 16.0 |
+| 编译验证 | 未完成（Xcode 许可未接受，无 iOS SDK） |
+
+**升级适配流程见 [`docs/ios-upgrade-playbook.md`](docs/ios-upgrade-playbook.md)**：先分级（A~E 类），再按 `session_phase` 定断点，最后按私有 ABI 四步排查。
+
 建议同时记录：Xcode 版本、Reloc 版本、是否使用 MFi 凭据、是否后台运行、测试时长。
 
 ---
