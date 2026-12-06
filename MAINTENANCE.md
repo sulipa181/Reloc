@@ -295,6 +295,8 @@ docs(maintenance): add build troubleshooting
 
 **升级适配流程见 [`docs/ios-upgrade-playbook.md`](docs/ios-upgrade-playbook.md)**：先分级（A~E 类），再按 `session_phase` 定断点，最后按私有 ABI 四步排查。
 
+若私有 ABI 连续两个大版本都修不动，直接跳到该文档 **§9 Plan B**：改用开发者通道（DVT）注入，不依赖 `CoreAccessories`，代价是会被系统标记 `isSimulatedBySoftware = true`。同作者的 `Reukix/retools` 里有完整参考实现。
+
 建议同时记录：Xcode 版本、Reloc 版本、是否使用 MFi 凭据、是否后台运行、测试时长。
 
 ---

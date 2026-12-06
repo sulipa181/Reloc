@@ -13,6 +13,7 @@
 | 弹「No compatible ACCTransportClient found」 | A 类：类不存在 | §4.2 |
 | 弹「Incompatible virtual accessory interface: xxx」 | A 类：方法签名变化 | §4.3 |
 | 弹「System refused to create/publish...」或「did not answer iAP2 detection」 | B 类：枚举值或时序变化 | §4.4 |
+| A/B 类连续两个 iOS 大版本都修不动 | **放弃虚拟外设，转 Plan B** | §9 |
 | 能启动、能建外设，但定位就是不生效 | C 类：协议链中途断 | §3 |
 | 能生效但会回弹、跳变、跑一会儿断 | D 类：系统策略/保活 | §5 |
 | 完全无法启动或闪退 | E 类：工程/签名/桥接 | §6 |
@@ -230,3 +231,126 @@ strings CoreAccessories | grep -i -E 'virtual|generic|iap2|transport|protocol'
 - 验证：<定格 / 轨迹 / 后台时长>
 - 遗留风险：<还有什么没覆盖>
 ```
+
+---
+
+## 9. Plan B：不依赖私有 ABI 的开发者通道路线
+
+前面 §4 全是「把 `CoreAccessories` 重新对上」。但如果某个 iOS 版本把虚拟外设这条腿彻底砍掉，修是修不出来的 —— 那就需要一条**不碰私有 ABI** 的备用方案。
+
+作者自己在 `README.md`「与其他定位方案的差异」里已经写过三方案对比，本节不重造轮子，只做两件事：把其中「开发者定位模拟」这条补齐到可实施，以及给出切换判据。
+
+### 9.1 两条路线的本质差异
+
+| 维度 | Reloc（本机虚拟外设） | 开发者定位模拟（Plan B） |
+| --- | --- | --- |
+| 注入层级 | `locationd` 之上，伪装成外接 GPS 外设 | `locationd` 之下，走 DVT 调试服务直接改位置 |
+| 依赖 | `CoreAccessories` 私有 ABI + MFi 凭据 | 开发者模式 + 开发者镜像 + 配对文件 + 回环代理 |
+| 私有 ABI 风险 | **高**，iOS 升级即可能失效 | **无**，走公开调试接口 |
+| `CoreLocation` 来源标识 | `isProducedByAccessory = true`、`isSimulatedBySoftware = false` | `isProducedByAccessory = false`、**`isSimulatedBySoftware = true`** |
+| VPN 槽位 | 不占用 | **占用**，需常驻回环代理 |
+| 可检测性 | 低（标准外设身份） | **高**，系统明确打上「软件模拟」标记 |
+
+那条 `isSimulatedBySoftware = true` 是决定性的：**本仓库的 `LiveCoreLocationMonitor` 自己就能看到这个标记**，说明任何 App 同样能读到。走 Plan B 就等于主动放弃「看起来像真实外设」这个优势。
+
+> 第三条路 MitM 改写 `gs-loc` 不在本文覆盖范围：作者 README 已标注，受信任资产版本 `1014` 起该路径失效，且需装自签 CA、占 VPN 槽位，可用性比 Plan B 更差。
+
+### 9.2 什么时候才该切
+
+满足任意一条，且**已经在 §4 里试过两轮以上**：
+
+- A 类错误连续跨两个 iOS 大版本都无法修复（框架改名、类拆分、方法整体移除）
+- `HasSignature` 在多个候选签名组合下都判不兼容，且放宽校验后 `createConnection` 仍返回 nil
+- 枚举值反推不出来，`publishConnection` 始终失败
+- 你确认使用场景**不要求** `isProducedByAccessory`（例如只做开发调试，不面对会检测该标记的 App）
+
+**不该切的情况**：C/D 类行为问题（回弹、后台断、跳圈被拦）。那些是参数与策略问题，在虚拟外设路线上调得动；切到 Plan B 只会换来更差的可检测性。
+
+### 9.3 现成实现：`Reukix/retools` 的定位模拟
+
+同作者的 `retools`（Swift/SwiftUI，AGPL-3.0）里有完整实现，可直接作为参考或直接拿来用。调用链（文件路径为 retools 仓库内）：
+
+```
+DeviceLocationStore.simulate()                      App/LocationSimulation.swift:133
+  → tools.ensureDeveloperImage(renewal:)            App/DeviceTools.swift:1070
+  → backend.openLocationChannel(host:port:udid:)    App/DeviceTools.swift:590
+  → IdeviceGateway.openLocationSession()            App/LocalDeviceLink.swift:191
+  → requireRemotePairing()                          IdeviceGateway+DeveloperServices.swift:95
+  → remote_server_connect_rsd()                     ← DVT 远程服务
+  → location_simulation_new(server, &handle)        ← FFI 句柄
+  → location_simulation_set(handle, lat, lon)       ← 真正设位置
+  → location_simulation_clear(handle)               ← 恢复真实位置
+```
+
+必须同时满足的前置条件，缺一个都跑不起来：
+
+| 条件 | 失败表现 |
+| --- | --- |
+| 配对文件是 `.rppairing`（Remote Pairing，iOS 17+） | 「开发者工具服务需要 Remote Pairing 配对」 |
+| 开发者镜像已挂载，且与当前 iOS 版本匹配 | 「连接开发者工具失败（请确认开发者镜像已挂载）」 |
+| 外部回环代理把宿主 RSD 端口转到设备 | 连接超时（30s） |
+| 设备已信任该配对 | 连接被拒 |
+
+几个容易踩的实现细节：
+
+- **连接即状态**：句柄关闭 = 模拟立刻结束，手机恢复真实位置。没有「设一次然后撒手」这回事。
+- **必须心跳**：retools 每 20s 重发一次当前位置（`LocationSimulation.swift:120`），既防超时断开，也顺带做断线探测。
+- **断线要重开**：`set` 失败时先 `close` 再 `openChannel` 重试一次，不是重发同一句柄。
+- **后台靠 `CLBackgroundActivitySession`**（`LocationSimulation.swift:80`）保活，代价是状态栏出现定位图标。
+- 底层是 SideStore/Minimuxer 的 `idevice` FFI，不是自己写的协议栈。
+
+### 9.4 移植到 Reloc 的三条路
+
+| 方案 | 工作量 | 适用 |
+| --- | --- | --- |
+| A. 不移植，另装 retools 作为备用工具 | 0 | 只是自己偶尔用，能接受手动切换 |
+| B. 只移植定位通道，UI 与轨迹引擎复用 | 约 250~400 行 | **推荐**，保留 Reloc 的选点/轨迹/收藏体验 |
+| C. 自己实现 DVT 协议栈 | 数千行 | 不推荐，等于重造 `idevice` |
+
+方案 B 的落点很明确 —— **把注入方式抽象成可替换的 sink**：
+
+```swift
+// 新增，与 AccessoryLocationSession 并列，不改动它
+public protocol LocationSink: AnyObject {
+    func start(configuration: Configuration) throws
+    func push(_ fix: Fix)          // 坐标 + 海拔 + 速度
+    func stop()
+}
+```
+
+现状是 `RelocViewModel` 直接持有 `AccessoryLocationSession`。移植时新增 `DeveloperChannelSink` 实现同一协议，`TrajectoryEngine`、`JoystickDriver`、地图、收藏**一行都不用改** —— 它们只产出坐标，不关心坐标怎么下发。
+
+注意两个不能省的适配：
+
+1. **坐标语义不同**：Reloc 走 NMEA，需要 WGS-84 原始值 + 海拔 + 速度；DVT 只吃经纬度。海拔与速度要由 sink 自己丢弃或另想办法，不要指望它透传。
+2. **`push` 频率**：虚拟外设按 NMEA 间隔逐帧下发；DVT 通道不需要那么密，20s 一次就够，但轨迹模拟要求平滑位移，实际得压到 1s 左右并自行观察设备端是否抖动。
+
+### 9.5 必须先接受的代价
+
+1. `isSimulatedBySoftware = true`，**任何 App 都能检测**，包括银行、游戏反作弊、部分社交风控
+2. 需要打开开发者模式，设置里可见，部分 App 直接拒绝启动
+3. 常驻回环代理占 VPN 槽位，与 Surge / Shadowrocket 等冲突，无法并用
+4. 状态栏显示定位图标，隐蔽性归零
+5. 开发者镜像与 iOS 版本强绑定，每次系统升级都要重新准备
+6. 设备重启后镜像卸载，需重新挂载
+
+### 9.6 双轨并行的建议
+
+最省心的形态是**同一个 App 内两条 sink 并存**：
+
+- 默认走 `AccessoryLocationSession`（虚拟外设），保持现有能力与隐蔽性
+- 捕获到 A 类永久失败（错误码 2 且 `incompatible_abi` / `no_detection`）时，**不静默降级**，而是弹一次说明：「当前系统已不支持外设注入，可切换为开发者模拟，但会被系统标记为软件模拟」
+- 用户确认后再切 sink，并在状态栏与日志里持续标注当前模式
+
+静默降级是最差的做法 —— 用户会以为还在用外设模式，实际已经被打上模拟标记。
+
+### 9.7 Plan B 的验证清单
+
+切到这条路线后，按此顺序验，任一不过都不算成功：
+
+1. `location_simulation_new` 成功拿到句柄（失败多半是镜像没挂或版本不匹配）
+2. `set` 之后 `LiveCoreLocationMonitor` 读到坐标变化
+3. 确认 `isSimulatedBySoftware == true`（这是预期结果，不是 bug）
+4. 断开句柄后定位在数秒内回到真实位置
+5. 锁屏 10 分钟后仍在模拟（验证 `CLBackgroundActivitySession` 生效）
+6. 换一个 iOS 版本重复 1~5（镜像版本敏感性最高的一环）
