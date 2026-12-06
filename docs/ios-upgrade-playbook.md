@@ -346,6 +346,8 @@ public protocol LocationSink: AnyObject {
 
 ### 9.7 Plan B 的验证清单
 
+**完整执行版见 [`plan-b-verification.md`](plan-b-verification.md)**：含前置条件核对、每步判定标准、失败对照表与结果记录模板。下面只是索引，动手时以那份为准。
+
 切到这条路线后，按此顺序验，任一不过都不算成功：
 
 1. `location_simulation_new` 成功拿到句柄（失败多半是镜像没挂或版本不匹配）
