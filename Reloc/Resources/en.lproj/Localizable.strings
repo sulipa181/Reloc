@@ -321,7 +321,7 @@
 "pip.finish.stopped.message" = "Location session stopped";
 
 /* Errors */
-"error.mfi_unavailable" = "Bundled accessory authentication component is unavailable. Please reinstall the app.";
+"error.mfi_unavailable" = "No usable MFi credential is configured. Import your certificate and private key in Settings > MFi Credential.";
 "error.virtual.no_framework" = "Unable to load CoreAccessories on this iOS version.";
 "error.virtual.no_client" = "No compatible ACCTransportClient found on this iOS version.";
 "error.virtual.incompatible_abi" = "Incompatible virtual accessory interface: %@";
@@ -446,3 +446,27 @@
 "intent.start_coord.title" = "Start Location at Coordinates";
 "intent.start_coord.desc" = "Inject virtual GPS at custom latitude and longitude (supports WGS-84 and GCJ-02), ideal for Shortcuts and NFC automations.";
 "Locate at (${latitude}, ${longitude})" = "Locate at (${latitude}, ${longitude})";
+
+// MFi credential import (runtime, never bundled)
+"settings.section.mfi" = "MFi Credential";
+"settings.mfi.title" = "Accessory Authentication";
+"settings.mfi.status.missing" = "Not configured";
+"settings.mfi.status.imported" = "Imported";
+"settings.mfi.status.bundled" = "Built in";
+"settings.mfi.status.invalid" = "Invalid pair";
+"settings.mfi.detail.empty" = "Location injection only works after a certificate and private key are imported.";
+"settings.mfi.detail.need_cert" = "Private key present, certificate still missing.";
+"settings.mfi.detail.need_key" = "Certificate present, private key still missing.";
+"settings.mfi.detail.ready" = "Ready, accessory authentication can run.";
+"settings.mfi.detail.ready_at" = "Ready, imported %@";
+"settings.mfi.import" = "Import credential file";
+"settings.mfi.remove" = "Remove imported credentials";
+"settings.mfi.footer" = "Reloc ships no MFi key material. Import the certificate (.p7b) and the private key (.pk8) you are legally allowed to use; both files stay in the app container and are excluded from backups. Without a usable pair, virtual accessory authentication cannot complete and location injection has no effect.";
+"credential.error.unsupported" = "%@ is neither a certificate (.p7b) nor a private key (.pk8).";
+"credential.error.too_large" = "The file is too large to be a credential (limit 1 MB).";
+"credential.error.unreadable" = "The selected file could not be read.";
+"credential.error.invalid_cert" = "Not a valid PKCS#7 certificate container: %@";
+"credential.error.invalid_key" = "Not a valid unencrypted PKCS#8 private key: %@";
+"credential.error.pair_mismatch" = "Certificate and private key do not match: %@";
+"credential.error.pem_kind" = "The PEM header does not match the expected credential type.";
+"credential.error.not_der" = "This does not look like DER-encoded credential data.";

@@ -321,7 +321,7 @@
 "pip.finish.stopped.message" = "定位会话已停止";
 
 /* Errors */
-"error.mfi_unavailable" = "内置配件认证组件不可用，请重新安装应用。";
+"error.mfi_unavailable" = "未配置可用的 MFi 凭据。请在「设置 → MFi 凭据」中导入证书与私钥。";
 "error.virtual.no_framework" = "当前系统无法加载虚拟外设接口 CoreAccessories。";
 "error.virtual.no_client" = "当前系统没有兼容的 ACCTransportClient。";
 "error.virtual.incompatible_abi" = "虚拟外设接口不兼容：%@";
@@ -446,3 +446,27 @@
 "intent.start_coord.title" = "指定坐标定位";
 "intent.start_coord.desc" = "按自定义经纬度（支持 WGS-84 与 GCJ-02）启动虚拟外设定位，适合自动化与 NFC 联动。";
 "Locate at (${latitude}, ${longitude})" = "定位到坐标 (${latitude}, ${longitude})";
+
+// MFi credential import (runtime, never bundled)
+"settings.section.mfi" = "MFi 凭据";
+"settings.mfi.title" = "配件认证";
+"settings.mfi.status.missing" = "未配置";
+"settings.mfi.status.imported" = "已导入";
+"settings.mfi.status.bundled" = "内置";
+"settings.mfi.status.invalid" = "配对无效";
+"settings.mfi.detail.empty" = "导入证书与私钥后，定位注入才会生效。";
+"settings.mfi.detail.need_cert" = "已有私钥，还缺证书。";
+"settings.mfi.detail.need_key" = "已有证书，还缺私钥。";
+"settings.mfi.detail.ready" = "已就绪，配件认证可以运行。";
+"settings.mfi.detail.ready_at" = "已就绪 · 导入于 %@";
+"settings.mfi.import" = "导入凭据文件";
+"settings.mfi.remove" = "移除已导入的凭据";
+"settings.mfi.footer" = "Reloc 不随包分发任何 MFi 密钥材料。请导入你有权使用的证书（.p7b）与私钥（.pk8）；两份文件只存放于应用私有容器内，且已排除备份。缺少可用凭据时，虚拟配件无法完成认证，定位注入不会有任何效果。";
+"credential.error.unsupported" = "%@ 既不是证书（.p7b），也不是私钥（.pk8）。";
+"credential.error.too_large" = "文件过大，不像凭据文件（上限 1 MB）。";
+"credential.error.unreadable" = "无法读取所选文件。";
+"credential.error.invalid_cert" = "不是有效的 PKCS#7 证书容器：%@";
+"credential.error.invalid_key" = "不是有效的未加密 PKCS#8 私钥：%@";
+"credential.error.pair_mismatch" = "证书与私钥不匹配：%@";
+"credential.error.pem_kind" = "PEM 头与所需的凭据类型不一致。";
+"credential.error.not_der" = "内容不像 DER 编码的凭据数据。";

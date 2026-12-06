@@ -611,9 +611,126 @@ public final class CredentialStore {
         }
     }
 
-    // MARK: - Internal Bundled MFi Signer
+    // MARK: - MFi Credentials (runtime import)
+    //
+    // Credentials are supplied by the user at runtime and stored in Application Support.
+    // They are deliberately kept OUT of the app bundle so that a distributed build contains
+    // no key material: whoever receives the binary still needs their own legally obtained
+    // `certificate.p7b` + `identity.pk8` before accessory authentication can work.
 
-    public func loadBundledMFiSigner() -> RLMFiSigner? {
+    /// Where a usable credential pair comes from.
+    public enum MFICredentialSource: String, Equatable, Sendable {
+        /// Imported by the user, lives in Application Support/Reloc/MFi.
+        case imported
+        /// Legacy layout: shipped inside the .app bundle (pre-fork builds only).
+        case bundled
+    }
+
+    public struct MFICredentialStatus: Equatable, Sendable {
+        public var source: MFICredentialSource?
+        public var hasCertificate: Bool = false
+        public var hasPrivateKey: Bool = false
+        public var importedAt: Date?
+        /// Non-nil when both files exist but cannot be used together.
+        public var validationIssue: String?
+        /// Leaf certificate summary reported by the signer, when the pair is valid.
+        public var leafSummary: String?
+
+        public init(
+            source: MFICredentialSource? = nil,
+            hasCertificate: Bool = false,
+            hasPrivateKey: Bool = false,
+            importedAt: Date? = nil,
+            validationIssue: String? = nil,
+            leafSummary: String? = nil
+        ) {
+            self.source = source
+            self.hasCertificate = hasCertificate
+            self.hasPrivateKey = hasPrivateKey
+            self.importedAt = importedAt
+            self.validationIssue = validationIssue
+            self.leafSummary = leafSummary
+        }
+
+        public var isComplete: Bool { hasCertificate && hasPrivateKey }
+
+        public var isUsable: Bool { isComplete && validationIssue == nil }
+
+        public var isImported: Bool { source == .imported }
+    }
+
+    public enum MFICredentialError: LocalizedError, Sendable {
+        case unsupportedFileType(String)
+        case tooLarge
+        case unreadableFile
+        case invalidCertificate(String)
+        case invalidPrivateKey(String)
+        case pairMismatch(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .unsupportedFileType(let name):
+                return L10n.format("credential.error.unsupported", name)
+            case .tooLarge:
+                return L10n.tr("credential.error.too_large")
+            case .unreadableFile:
+                return L10n.tr("credential.error.unreadable")
+            case .invalidCertificate(let detail):
+                return L10n.format("credential.error.invalid_cert", detail)
+            case .invalidPrivateKey(let detail):
+                return L10n.format("credential.error.invalid_key", detail)
+            case .pairMismatch(let detail):
+                return L10n.format("credential.error.pair_mismatch", detail)
+            }
+        }
+    }
+
+    public static let mfiCertificateFileName = "certificate.p7b"
+    public static let mfiPrivateKeyFileName = "identity.pk8"
+
+    /// Upper bound for a single credential file. Real files are a few KB.
+    public static let mfiCredentialMaxBytes = 1024 * 1024
+
+    private static let mfiLock = NSLock()
+
+    /// Application Support/Reloc/MFi — excluded from iCloud/iTunes backup so the private key
+    /// never leaves the device through an automatic backup.
+    public static func mfiCredentialDirectoryURL(createIfNeeded: Bool) -> URL? {
+        let fm = FileManager.default
+        guard let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = appSupport
+            .appendingPathComponent("Reloc", isDirectory: true)
+            .appendingPathComponent("MFi", isDirectory: true)
+        if !fm.fileExists(atPath: dir.path) {
+            guard createIfNeeded else { return nil }
+            do {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            } catch {
+                return nil
+            }
+            try? fm.setAttributes(
+                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                ofItemAtPath: dir.path
+            )
+        }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutableDir = dir
+        try? mutableDir.setResourceValues(values)
+        return dir
+    }
+
+    private static func mfiSlotURL(_ slot: MFICredentialImportSlot) -> URL? {
+        guard let dir = mfiCredentialDirectoryURL(createIfNeeded: false) else { return nil }
+        switch slot {
+        case .certificate: return dir.appendingPathComponent(mfiCertificateFileName)
+        case .privateKey: return dir.appendingPathComponent(mfiPrivateKeyFileName)
+        }
+    }
+
+    private static func mfiBundledSigner() -> RLMFiSigner? {
         let bundle = Bundle.main
         guard let certURL = bundle.url(forResource: "certificate", withExtension: "p7b", subdirectory: "MFi")
                 ?? bundle.url(forResource: "certificate", withExtension: "p7b"),
@@ -624,6 +741,223 @@ public final class CredentialStore {
             return nil
         }
         return try? RLMFiSigner(certificateData: certData, privateKeyData: keyData)
+    }
+
+    /// Current credential state, without touching the loaded signer.
+    public func mfiCredentialStatus() -> MFICredentialStatus {
+        Self.mfiLock.lock()
+        defer { Self.mfiLock.unlock() }
+
+        var status = MFICredentialStatus()
+        let fm = FileManager.default
+        let certURL = Self.mfiSlotURL(.certificate)
+        let keyURL = Self.mfiSlotURL(.privateKey)
+
+        func usableFile(_ url: URL?) -> Bool {
+            guard let url, fm.fileExists(atPath: url.path) else { return false }
+            guard let data = try? Data(contentsOf: url) else { return false }
+            return !data.isEmpty
+        }
+
+        status.hasCertificate = usableFile(certURL)
+        status.hasPrivateKey = usableFile(keyURL)
+
+        if status.hasCertificate || status.hasPrivateKey {
+            status.source = .imported
+            if let certURL,
+               let attrs = try? fm.attributesOfItem(atPath: certURL.path),
+               let created = attrs[.creationDate] as? Date {
+                status.importedAt = created
+            }
+            if status.isComplete,
+               let certURL, let keyURL,
+               let certData = try? Data(contentsOf: certURL),
+               let keyData = try? Data(contentsOf: keyURL) {
+                do {
+                    let signer = try RLMFiSigner(certificateData: certData, privateKeyData: keyData)
+                    status.leafSummary = signer.leafSubjectSummary
+                } catch {
+                    status.validationIssue = error.localizedDescription
+                }
+            }
+            return status
+        }
+
+        if let bundled = Self.mfiBundledSigner() {
+            status.source = .bundled
+            status.hasCertificate = true
+            status.hasPrivateKey = true
+            status.leafSummary = bundled.leafSubjectSummary
+        }
+        return status
+    }
+
+    /// Returns a signer built from imported credentials, falling back to the legacy bundled
+    /// layout. Imported credentials always win: if they are present but invalid, no fallback
+    /// happens, so a broken import cannot silently masquerade as a working setup.
+    public func loadMFiSigner() -> RLMFiSigner? {
+        Self.mfiLock.lock()
+        defer { Self.mfiLock.unlock() }
+
+        if let certURL = Self.mfiSlotURL(.certificate),
+           let keyURL = Self.mfiSlotURL(.privateKey),
+           let certData = try? Data(contentsOf: certURL),
+           let keyData = try? Data(contentsOf: keyURL),
+           !certData.isEmpty, !keyData.isEmpty {
+            return try? RLMFiSigner(certificateData: certData, privateKeyData: keyData)
+        }
+        return Self.mfiBundledSigner()
+    }
+
+    /// Legacy accessor kept for call sites that expect bundle-only credentials.
+    public func loadBundledMFiSigner() -> RLMFiSigner? {
+        Self.mfiLock.lock()
+        defer { Self.mfiLock.unlock() }
+        return Self.mfiBundledSigner()
+    }
+
+    /// Imports one half of the credential pair. The caller may import certificate and key in
+    /// either order; the pair is validated only once both halves are present.
+    @discardableResult
+    public func importMFICredential(from fileURL: URL) throws -> MFICredentialStatus {
+        let accessed = fileURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { fileURL.stopAccessingSecurityScopedResource() }
+        }
+
+        if let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path))?[.size] as? NSNumber,
+           size.intValue > Self.mfiCredentialMaxBytes {
+            throw MFICredentialError.tooLarge
+        }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
+        } catch {
+            throw MFICredentialError.unreadableFile
+        }
+        guard !data.isEmpty else { throw MFICredentialError.unreadableFile }
+        guard data.count <= Self.mfiCredentialMaxBytes else { throw MFICredentialError.tooLarge }
+
+        let slot = try Self.classifyCredentialFile(data: data, fileName: fileURL.lastPathComponent)
+        try Self.validateCredentialPayload(data, slot: slot)
+        try Self.writeCredentialPayload(data, slot: slot)
+
+        // Recompute from disk after the write so the caller sees the merged pair.
+        return mfiCredentialStatus()
+    }
+
+    /// Removes imported credentials. Bundled legacy credentials are unaffected.
+    public func removeImportedMFICredentials() {
+        Self.mfiLock.lock()
+        defer { Self.mfiLock.unlock() }
+        guard let dir = Self.mfiCredentialDirectoryURL(createIfNeeded: false) else { return }
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    // MARK: Credential file classification & validation
+
+    public enum MFICredentialImportSlot: String, Equatable, Sendable {
+        case certificate
+        case privateKey
+    }
+
+    private static func classifyCredentialFile(
+        data: Data,
+        fileName: String
+    ) throws -> MFICredentialImportSlot {
+        let lowerName = fileName.lowercased()
+        let ext = (lowerName as NSString).pathExtension
+        let head = String(decoding: data.prefix(4096), as: UTF8.self)
+
+        // Textual PEM is unambiguous — trust the armor, not the extension.
+        if head.contains("-----BEGIN") {
+            if head.contains("PKCS7") || head.contains("PKCS #7") || head.contains("CERTIFICATE") {
+                return .certificate
+            }
+            if head.contains("PRIVATE KEY") {
+                return .privateKey
+            }
+        }
+
+        switch ext {
+        case "p7b", "p7c", "pkcs7", "cer", "crt":
+            return .certificate
+        case "pk8", "p8", "key":
+            return .privateKey
+        default:
+            break
+        }
+
+        // DER payload with an ambiguous extension: fall back to the file name.
+        if data.first == 0x30 {
+            if lowerName.contains("cert") { return .certificate }
+            if lowerName.contains("ident")
+                || lowerName.contains("key")
+                || lowerName.contains("priv")
+                || lowerName.contains("pk8") {
+                return .privateKey
+            }
+        }
+        throw MFICredentialError.unsupportedFileType(fileName)
+    }
+
+    private static func validateCredentialPayload(
+        _ data: Data,
+        slot: MFICredentialImportSlot
+    ) throws {
+        let head = String(decoding: data.prefix(4096), as: UTF8.self)
+        let isPEM = head.contains("-----BEGIN")
+        let isDER = data.first == 0x30
+
+        switch slot {
+        case .certificate:
+            if isPEM {
+                guard head.contains("PKCS7") || head.contains("PKCS #7") || head.contains("CERTIFICATE") else {
+                    throw MFICredentialError.invalidCertificate(L10n.tr("credential.error.pem_kind"))
+                }
+            } else if !isDER {
+                throw MFICredentialError.invalidCertificate(L10n.tr("credential.error.not_der"))
+            }
+        case .privateKey:
+            if isPEM {
+                guard head.contains("PRIVATE KEY") else {
+                    throw MFICredentialError.invalidPrivateKey(L10n.tr("credential.error.pem_kind"))
+                }
+            } else if !isDER {
+                throw MFICredentialError.invalidPrivateKey(L10n.tr("credential.error.not_der"))
+            }
+        }
+    }
+
+    private static func writeCredentialPayload(
+        _ data: Data,
+        slot: MFICredentialImportSlot
+    ) throws {
+        mfiLock.lock()
+        defer { mfiLock.unlock() }
+
+        guard let dir = mfiCredentialDirectoryURL(createIfNeeded: true) else {
+            throw MFICredentialError.unreadableFile
+        }
+        let destination = dir.appendingPathComponent(
+            slot == .certificate ? mfiCertificateFileName : mfiPrivateKeyFileName
+        )
+        do {
+            try data.write(to: destination, options: .atomic)
+        } catch {
+            throw MFICredentialError.unreadableFile
+        }
+        // Hardening: deny iCloud backup, keep readable after first unlock so background
+        // sessions keep working, and apply an explicit protection class.
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: destination.path
+        )
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutableDestination = destination
+        try? mutableDestination.setResourceValues(values)
     }
 }
 

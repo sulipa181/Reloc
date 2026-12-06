@@ -321,7 +321,7 @@
 "pip.finish.stopped.message" = "위치 세션이 중지되었습니다";
 
 /* 오류 */
-"error.mfi_unavailable" = "내장 액세서리 인증 구성 요소를 사용할 수 없습니다. 앱을 다시 설치해 주세요.";
+"error.mfi_unavailable" = "사용 가능한 MFi 인증서가 없습니다. '설정 → MFi 인증서'에서 인증서와 개인 키를 가져오세요.";
 "error.virtual.no_framework" = "이 iOS 버전에서 CoreAccessories를 로드할 수 없습니다.";
 "error.virtual.no_client" = "이 iOS 버전에서 호환되는 ACCTransportClient를 찾지 못했습니다.";
 "error.virtual.incompatible_abi" = "호환되지 않는 가상 액세서리 인터페이스: %@";
@@ -446,3 +446,27 @@
 "intent.start_coord.title" = "지정 좌표로 위치 시작";
 "intent.start_coord.desc" = "원하는 위도·경도(WGS-84 / GCJ-02 지원)로 가상 GPS를 시작합니다.";
 "Locate at (${latitude}, ${longitude})" = "좌표 (${latitude}, ${longitude})로 위치 설정";
+
+// MFi credential import (runtime, never bundled)
+"settings.section.mfi" = "MFi 인증서";
+"settings.mfi.title" = "액세서리 인증";
+"settings.mfi.status.missing" = "설정 안 됨";
+"settings.mfi.status.imported" = "가져옴";
+"settings.mfi.status.bundled" = "내장";
+"settings.mfi.status.invalid" = "쌍이 유효하지 않음";
+"settings.mfi.detail.empty" = "인증서와 개인 키를 가져와야 위치 주입이 동작합니다.";
+"settings.mfi.detail.need_cert" = "개인 키는 있지만 인증서가 없습니다.";
+"settings.mfi.detail.need_key" = "인증서는 있지만 개인 키가 없습니다.";
+"settings.mfi.detail.ready" = "준비됨, 액세서리 인증을 실행할 수 있습니다.";
+"settings.mfi.detail.ready_at" = "준비됨 · %@에 가져옴";
+"settings.mfi.import" = "인증서 파일 가져오기";
+"settings.mfi.remove" = "가져온 인증서 삭제";
+"settings.mfi.footer" = "Reloc은 MFi 키 자료를 포함하지 않습니다. 법적으로 사용할 수 있는 인증서(.p7b)와 개인 키(.pk8)를 가져오세요. 두 파일은 앱 전용 컨테이너에만 저장되며 백업에서 제외됩니다. 사용 가능한 쌍이 없으면 가상 액세서리 인증이 완료되지 않아 위치 주입이 적용되지 않습니다.";
+"credential.error.unsupported" = "%@은(는) 인증서(.p7b)도 개인 키(.pk8)도 아닙니다.";
+"credential.error.too_large" = "파일이 너무 큽니다(최대 1 MB).";
+"credential.error.unreadable" = "선택한 파일을 읽을 수 없습니다.";
+"credential.error.invalid_cert" = "유효한 PKCS#7 인증서 컨테이너가 아닙니다: %@";
+"credential.error.invalid_key" = "유효한 암호화되지 않은 PKCS#8 개인 키가 아닙니다: %@";
+"credential.error.pair_mismatch" = "인증서와 개인 키가 일치하지 않습니다: %@";
+"credential.error.pem_kind" = "PEM 헤더가 필요한 인증서 유형과 다릅니다.";
+"credential.error.not_der" = "DER로 인코딩된 인증서 데이터로 보이지 않습니다.";

@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 enum DocumentImportKind: Sendable {
     case gpx
     case backupOrGPX
+    case mfiCredential
 
     var contentTypes: [UTType] {
         var types: [UTType] = []
@@ -25,6 +26,13 @@ enum DocumentImportKind: Sendable {
             appendUnique(.relocGPX)
             appendUnique(UTType(filenameExtension: "gpx"))
             appendUnique(.xml)
+            appendUnique(.data)
+        case .mfiCredential:
+            // Certificate and PKCS#8 key extensions, plus a generic fallback so files coming
+            // from iCloud Drive or a Files provider with an unknown extension stay pickable.
+            for ext in ["p7b", "p7c", "pkcs7", "cer", "crt", "pk8", "p8", "key", "pem", "der"] {
+                appendUnique(UTType(filenameExtension: ext))
+            }
             appendUnique(.data)
         }
         return types

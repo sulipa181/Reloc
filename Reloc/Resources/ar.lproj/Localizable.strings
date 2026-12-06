@@ -321,7 +321,7 @@
 "pip.finish.stopped.message" = "توقفت جلسة الموقع";
 
 /* Errors */
-"error.mfi_unavailable" = "مكوّن مصادقة الإكسسوار المدمج غير متاح. يرجى إعادة تثبيت التطبيق.";
+"error.mfi_unavailable" = "لا توجد بيانات اعتماد MFi قابلة للاستخدام. استورد الشهادة والمفتاح الخاص من «الإعدادات ← بيانات اعتماد MFi».";
 "error.virtual.no_framework" = "تعذّر تحميل CoreAccessories على إصدار iOS هذا.";
 "error.virtual.no_client" = "لم يُعثر على ACCTransportClient متوافق مع إصدار iOS هذا.";
 "error.virtual.incompatible_abi" = "واجهة الإكسسوار الافتراضي غير متوافقة: %@";
@@ -446,3 +446,27 @@
 "intent.start_coord.title" = "بدء الموقع عند الإحداثيات";
 "intent.start_coord.desc" = "حقن GPS افتراضي عند خط عرض وطول مخصصين (يدعم WGS-84 وGCJ-02)، مثالي لاختصارات وأتمتة NFC.";
 "Locate at (${latitude}, ${longitude})" = "تحديد الموقع عند (${latitude}, ${longitude})";
+
+// MFi credential import (runtime, never bundled)
+"settings.section.mfi" = "بيانات اعتماد MFi";
+"settings.mfi.title" = "مصادقة الملحق";
+"settings.mfi.status.missing" = "غير مهيّأة";
+"settings.mfi.status.imported" = "مستوردة";
+"settings.mfi.status.bundled" = "مضمّنة";
+"settings.mfi.status.invalid" = "زوج غير صالح";
+"settings.mfi.detail.empty" = "لن يعمل حقن الموقع قبل استيراد الشهادة والمفتاح الخاص.";
+"settings.mfi.detail.need_cert" = "المفتاح الخاص موجود، والشهادة مفقودة.";
+"settings.mfi.detail.need_key" = "الشهادة موجودة، والمفتاح الخاص مفقود.";
+"settings.mfi.detail.ready" = "جاهزة، ويمكن تشغيل مصادقة الملحق.";
+"settings.mfi.detail.ready_at" = "جاهزة · استُوردت في %@";
+"settings.mfi.import" = "استيراد ملف بيانات الاعتماد";
+"settings.mfi.remove" = "حذف بيانات الاعتماد المستوردة";
+"settings.mfi.footer" = "لا يشمل Reloc أي مواد مفاتيح MFi. استورد الشهادة (.p7b) والمفتاح الخاص (.pk8) المسموح لك باستخدامهما قانونيًا؛ ويُخزَّن الملفان داخل حاوية التطبيق الخاصة فقط مع استبعادهما من النسخ الاحتياطي. وبدون زوج صالح لا تكتمل مصادقة الملحق الافتراضي ولا يؤثر حقن الموقع.";
+"credential.error.unsupported" = "%@ ليس شهادة (.p7b) ولا مفتاحًا خاصًا (.pk8).";
+"credential.error.too_large" = "الملف أكبر من أن يكون بيانات اعتماد (الحد 1 ميغابايت).";
+"credential.error.unreadable" = "تعذّرت قراءة الملف المحدد.";
+"credential.error.invalid_cert" = "ليس حاوية شهادة PKCS#7 صالحة: %@";
+"credential.error.invalid_key" = "ليس مفتاحًا خاصًا PKCS#8 غير مشفّر وصالحًا: %@";
+"credential.error.pair_mismatch" = "الشهادة والمفتاح الخاص غير متطابقين: %@";
+"credential.error.pem_kind" = "ترويسة PEM لا تطابق نوع بيانات الاعتماد المطلوب.";
+"credential.error.not_der" = "لا يبدو هذا بيانات اعتماد بترميز DER.";

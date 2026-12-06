@@ -263,6 +263,7 @@ public final class RelocViewModel: ObservableObject {
     @Published public private(set) var isLocationReducedAccuracy = false
     @Published public var events: [ProtocolEvent] = []
     @Published public var alertMessage: String?
+    @Published public private(set) var mfiCredentialStatus = CredentialStore.MFICredentialStatus()
 
     private var mfiSigner: RLMFiSigner?
     private var session: AccessoryLocationSession?
@@ -397,7 +398,8 @@ public final class RelocViewModel: ObservableObject {
         self.isLocationReducedAccuracy = coreLocation.isReducedAccuracy
         self.isAppInForeground = UIApplication.shared.applicationState != .background
 
-        self.mfiSigner = store.loadBundledMFiSigner()
+        self.mfiSigner = store.loadMFiSigner()
+        self.mfiCredentialStatus = store.mfiCredentialStatus()
         self.lastKnownRealLocation = store.loadCachedRealLocation()
         self.lastPersistedRealLocation = self.lastKnownRealLocation
         self.keepAlive.setBackgroundIndicatorEnabled(self.backgroundLocationIndicatorEnabled)
@@ -3157,6 +3159,39 @@ public final class RelocViewModel: ObservableObject {
 
     public var isMFiSignerReady: Bool {
         mfiSigner != nil
+    }
+
+    // MARK: - MFi Credential Import
+
+    /// Imports the user's own `certificate.p7b` or `identity.pk8`. Certificates and keys may be
+    /// imported in any order; the pair becomes usable once both halves are present and match.
+    public func importMFICredentialFile(from url: URL) {
+        do {
+            let status = try store.importMFICredential(from: url)
+            refreshMFICredentials()
+            if let issue = status.validationIssue {
+                alertMessage = issue
+            } else if !status.isComplete {
+                alertMessage = L10n.tr(
+                    status.hasCertificate
+                        ? "settings.mfi.detail.need_key"
+                        : "settings.mfi.detail.need_cert"
+                )
+            }
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    public func removeImportedMFICredentials() {
+        store.removeImportedMFICredentials()
+        refreshMFICredentials()
+    }
+
+    /// Reloads the signer and the published status after any credential change.
+    public func refreshMFICredentials() {
+        mfiSigner = store.loadMFiSigner()
+        mfiCredentialStatus = store.mfiCredentialStatus()
     }
 
     /// Tears down an active session cleanly without launching real-GPS recovery so a Shortcut

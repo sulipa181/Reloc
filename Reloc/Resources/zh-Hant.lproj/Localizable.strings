@@ -321,7 +321,7 @@
 "pip.finish.stopped.message" = "定位工作階段已停止";
 
 /* 錯誤訊息 */
-"error.mfi_unavailable" = "內建配件驗證元件無法使用，請重新安裝應用程式。";
+"error.mfi_unavailable" = "未設定可用的 MFi 憑證。請在「設定 → MFi 憑證」中匯入憑證與私鑰。";
 "error.virtual.no_framework" = "此 iOS 版本無法載入虛擬外設介面 CoreAccessories。";
 "error.virtual.no_client" = "此 iOS 版本沒有相容的 ACCTransportClient。";
 "error.virtual.incompatible_abi" = "虛擬外設介面不相容：%@";
@@ -446,3 +446,27 @@
 "intent.start_coord.title" = "指定座標定位";
 "intent.start_coord.desc" = "依自訂經緯度（支援 WGS-84 與 GCJ-02）啟動虛擬外設定位，適合自動化與 NFC 連動。";
 "Locate at (${latitude}, ${longitude})" = "定位至座標 (${latitude}, ${longitude})";
+
+// MFi credential import (runtime, never bundled)
+"settings.section.mfi" = "MFi 憑證";
+"settings.mfi.title" = "配件驗證";
+"settings.mfi.status.missing" = "未設定";
+"settings.mfi.status.imported" = "已匯入";
+"settings.mfi.status.bundled" = "內建";
+"settings.mfi.status.invalid" = "配對無效";
+"settings.mfi.detail.empty" = "匯入憑證與私鑰後，定位注入才會生效。";
+"settings.mfi.detail.need_cert" = "已有私鑰，尚缺憑證。";
+"settings.mfi.detail.need_key" = "已有憑證，尚缺私鑰。";
+"settings.mfi.detail.ready" = "已就緒，配件驗證可以執行。";
+"settings.mfi.detail.ready_at" = "已就緒 · 匯入於 %@";
+"settings.mfi.import" = "匯入憑證檔案";
+"settings.mfi.remove" = "移除已匯入的憑證";
+"settings.mfi.footer" = "Reloc 不隨包散布任何 MFi 金鑰資料。請匯入你有權使用的憑證（.p7b）與私鑰（.pk8）；兩份檔案僅存放於應用程式私有容器內，並已排除備份。缺少可用憑證時，虛擬配件無法完成驗證，定位注入不會有任何效果。";
+"credential.error.unsupported" = "%@ 既不是憑證（.p7b），也不是私鑰（.pk8）。";
+"credential.error.too_large" = "檔案過大，不像憑證檔案（上限 1 MB）。";
+"credential.error.unreadable" = "無法讀取所選檔案。";
+"credential.error.invalid_cert" = "不是有效的 PKCS#7 憑證容器：%@";
+"credential.error.invalid_key" = "不是有效的未加密 PKCS#8 私鑰：%@";
+"credential.error.pair_mismatch" = "憑證與私鑰不相符：%@";
+"credential.error.pem_kind" = "PEM 標頭與所需的憑證類型不一致。";
+"credential.error.not_der" = "內容不像 DER 編碼的憑證資料。";

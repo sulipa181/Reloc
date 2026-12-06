@@ -311,6 +311,75 @@ struct ConfigurationView: View {
                     Text(L10n.tr("settings.appearance.footer"))
                 }
                 Section {
+                    HStack(spacing: 10) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.tr("settings.mfi.title"))
+                                Text(mfiStatusDetail)
+                                    .font(.caption)
+                                    .foregroundStyle(mfiStatusColor)
+                            }
+                        } icon: {
+                            SettingsIconBadge(
+                                systemName: viewModel.isMFiSignerReady ? "key.horizontal.fill" : "key.slash.fill",
+                                color: viewModel.isMFiSignerReady ? RelocTheme.emerald : RelocTheme.amber
+                            )
+                        }
+                        Spacer()
+                        Text(mfiStatusBadge)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(mfiStatusColor)
+                    }
+
+                    Button {
+                        RelocTheme.hapticLight()
+                        RelocDocumentPicker.present(kind: .mfiCredential) { url in
+                            viewModel.importMFICredentialFile(from: url)
+                            if viewModel.mfiCredentialStatus.isUsable {
+                                RelocTheme.hapticSuccess()
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L10n.tr("settings.mfi.import"))
+                                        .foregroundStyle(.primary)
+                                    Text("certificate.p7b / identity.pk8")
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .environment(\.layoutDirection, .leftToRight)
+                                }
+                            } icon: {
+                                SettingsIconBadge(systemName: "square.and.arrow.down", color: RelocTheme.accent)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.forward")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .tint(.primary)
+
+                    if viewModel.mfiCredentialStatus.isImported {
+                        Button(role: .destructive) {
+                            RelocTheme.hapticLight()
+                            viewModel.removeImportedMFICredentials()
+                        } label: {
+                            Label {
+                                Text(L10n.tr("settings.mfi.remove"))
+                            } icon: {
+                                SettingsIconBadge(systemName: "trash.fill", color: RelocTheme.crimson)
+                            }
+                        }
+                    }
+                } header: {
+                    Text(L10n.tr("settings.section.mfi"))
+                } footer: {
+                    Text(L10n.tr("settings.mfi.footer"))
+                }
+
+                Section {
                     Button {
                         RelocTheme.hapticLight()
                         if let url = viewModel.exportBackupArchive() {
@@ -379,5 +448,39 @@ struct ConfigurationView: View {
                 AntiSnapbackRulesSheet()
             }
         }
+    }
+
+    // MARK: - MFi Credential Status Presentation
+
+    private var mfiStatusDetail: String {
+        let status = viewModel.mfiCredentialStatus
+        if let issue = status.validationIssue {
+            return issue
+        }
+        if !status.isComplete {
+            if status.hasCertificate { return L10n.tr("settings.mfi.detail.need_key") }
+            if status.hasPrivateKey { return L10n.tr("settings.mfi.detail.need_cert") }
+            return L10n.tr("settings.mfi.detail.empty")
+        }
+        if status.isImported, let date = status.importedAt {
+            let stamp = DateFormatter.localizedString(from: date, dateStyle: .short, timeStyle: .short)
+            return L10n.format("settings.mfi.detail.ready_at", stamp)
+        }
+        return L10n.tr("settings.mfi.detail.ready")
+    }
+
+    private var mfiStatusBadge: String {
+        let status = viewModel.mfiCredentialStatus
+        if status.validationIssue != nil { return L10n.tr("settings.mfi.status.invalid") }
+        if status.isComplete {
+            return L10n.tr(status.isImported ? "settings.mfi.status.imported" : "settings.mfi.status.bundled")
+        }
+        return L10n.tr("settings.mfi.status.missing")
+    }
+
+    private var mfiStatusColor: Color {
+        let status = viewModel.mfiCredentialStatus
+        if status.validationIssue != nil { return RelocTheme.crimson }
+        return status.isComplete ? RelocTheme.emerald : RelocTheme.amber
     }
 }

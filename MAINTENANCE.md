@@ -33,7 +33,7 @@
 | XcodeGen | 可选 | 修改 `project.yml` 后需要；`brew install xcodegen` |
 | Git | 任意较新版本 | 用于分支与补丁管理 |
 | 真机 | iOS 16+ | 协议链路验证必须真机 |
-| MFi 凭据 | `certificate.p7b` + `identity.pk8` | 需自行合法持有，放在 `Reloc/Resources/MFi/` |
+| MFi 凭据 | `certificate.p7b` + `identity.pk8` | 需自行合法持有；构建不需要，装好后在 App 内导入（见 §6.1） |
 
 先跑环境检查：
 
@@ -82,7 +82,11 @@ git switch maintenance   # 如果本地已有该分支
 xcodegen generate
 ```
 
-准备 MFi 凭据（不要提交）：
+准备 MFi 凭据：
+
+**从本分支起，凭据不再打包进 App。** 编译产物本身不含任何密钥，安装后在 App 内「设置 → MFi 凭据」导入即可（见 §6）。因此构建这一步无需放置凭据，也无需改动 `Resources/MFi/`。
+
+如果只是想让构建产物内自带凭据（仅限自己使用、绝不分发），仍可沿用旧方式：
 
 ```text
 Reloc/Resources/MFi/certificate.p7b
@@ -185,6 +189,38 @@ build/Reloc-unsigned.ipa
 - 两者必须匹配，且能被 `RLMFiSigner` 的签名-验签往返校验通过。
 - 凭据属于敏感资产：不要提交、不要打进公开分发包、不要上传到网盘或 Issue。
 - 如果缺少凭据，App 可以编译，但 iAP2/MFi 鉴权阶段会失败，定位不会生效。
+
+### 6.1 运行时导入（本分支的默认方式）
+
+凭据由用户在 App 内自行导入，构建产物不含密钥材料：
+
+| 项目 | 实现 |
+| --- | --- |
+| 入口 | 设置页 → 「MFi 凭据」→ 导入凭据文件（`.p7b` / `.pk8`） |
+| 存储位置 | `Application Support/Reloc/MFi/`（应用私有容器） |
+| 备份 | 目录与文件均已标记 `isExcludedFromBackup`，不会进 iCloud/iTunes 备份 |
+| 文件保护 | `completeUntilFirstUserAuthentication`，后台会话在首次解锁后仍可读取 |
+| 分类 | 先看 PEM armor，再看扩展名，最后按文件名推断；无法判定则拒绝导入 |
+| 校验 | 任意一半可先导入；两半齐全后由 `RLMFiSigner` 做配对校验，失败时只记录 `validationIssue`，不静默回退到内置凭据 |
+| 上限 | 单文件 1 MB |
+
+代码位置：
+
+- `Reloc/Core/Swift/CredentialStore.swift`：`mfiCredentialStatus()`、`loadMFiSigner()`、`importMFICredential(from:)`、`removeImportedMFICredentials()`
+- `Reloc/Core/Swift/RelocViewModel.swift`：`importMFICredentialFile(from:)`、`refreshMFICredentials()`
+- `Reloc/UI/ConfigurationView.swift`：「MFi 凭据」区块
+- `Reloc/UI/DocumentPickerSheet.swift`：`DocumentImportKind.mfiCredential`
+
+加载优先级：**已导入 > 内置**。若已导入但配对无效，`loadMFiSigner()` 返回 `nil`（不会回退到内置），以免把错误配置当成正常状态。
+
+### 6.2 分发含义
+
+因为产物不含密钥，把编译好的 IPA 发给他人时：
+
+- 对方可以安装、可以打开界面，但定位不会生效，直到他导入自己合法持有的凭据；
+- 不再存在「解压 IPA 即提取 MFi 私钥」的泄露路径（此前 issue #73 指出的问题）。
+
+反过来，如果为了自用把凭据放进 `Resources/MFi/` 再打包，那么这份包**等同于私钥**，不能对外分发。
 
 ---
 

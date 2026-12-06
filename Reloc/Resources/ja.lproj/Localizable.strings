@@ -321,7 +321,7 @@
 "pip.finish.stopped.message" = "位置情報セッションを停止しました";
 
 /* Errors */
-"error.mfi_unavailable" = "内蔵のアクセサリ認証コンポーネントを利用できません。アプリを再インストールしてください。";
+"error.mfi_unavailable" = "使用可能な MFi 認証情報がありません。「設定 → MFi 認証情報」で証明書と秘密鍵を読み込んでください。";
 "error.virtual.no_framework" = "このiOSバージョンではCoreAccessoriesを読み込めません。";
 "error.virtual.no_client" = "このiOSバージョンでは互換性のあるACCTransportClientが見つかりません。";
 "error.virtual.incompatible_abi" = "仮想アクセサリのインターフェースに互換性がありません：%@";
@@ -446,3 +446,27 @@
 "intent.start_coord.title" = "座標を指定して位置を開始";
 "intent.start_coord.desc" = "指定した緯度・経度（WGS-84 / GCJ-02 対応）で仮想 GPS を開始します。";
 "Locate at (${latitude}, ${longitude})" = "座標 (${latitude}, ${longitude}) に位置を設定";
+
+// MFi credential import (runtime, never bundled)
+"settings.section.mfi" = "MFi 認証情報";
+"settings.mfi.title" = "アクセサリ認証";
+"settings.mfi.status.missing" = "未設定";
+"settings.mfi.status.imported" = "読み込み済み";
+"settings.mfi.status.bundled" = "内蔵";
+"settings.mfi.status.invalid" = "組み合わせ無効";
+"settings.mfi.detail.empty" = "証明書と秘密鍵を読み込むまで、位置情報の注入は機能しません。";
+"settings.mfi.detail.need_cert" = "秘密鍵はありますが、証明書がありません。";
+"settings.mfi.detail.need_key" = "証明書はありますが、秘密鍵がありません。";
+"settings.mfi.detail.ready" = "準備完了。アクセサリ認証を実行できます。";
+"settings.mfi.detail.ready_at" = "準備完了 · %@ に読み込み";
+"settings.mfi.import" = "認証情報ファイルを読み込む";
+"settings.mfi.remove" = "読み込んだ認証情報を削除";
+"settings.mfi.footer" = "Reloc は MFi の鍵素材を一切同梱しません。ご自身が合法的に使用できる証明書（.p7b）と秘密鍵（.pk8）を読み込んでください。両ファイルはアプリのプライベート領域にのみ保存され、バックアップ対象から除外されます。有効な組み合わせがない場合、仮想アクセサリの認証は完了せず、位置情報の注入は効果がありません。";
+"credential.error.unsupported" = "%@ は証明書（.p7b）でも秘密鍵（.pk8）でもありません。";
+"credential.error.too_large" = "ファイルが大きすぎます（上限 1 MB）。";
+"credential.error.unreadable" = "選択したファイルを読み込めませんでした。";
+"credential.error.invalid_cert" = "有効な PKCS#7 証明書コンテナではありません：%@";
+"credential.error.invalid_key" = "有効な非暗号化 PKCS#8 秘密鍵ではありません：%@";
+"credential.error.pair_mismatch" = "証明書と秘密鍵が一致しません：%@";
+"credential.error.pem_kind" = "PEM ヘッダーが必要な認証情報の種類と一致しません。";
+"credential.error.not_der" = "DER エンコードされた認証情報とは思えません。";
