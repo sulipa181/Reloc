@@ -137,6 +137,25 @@ build/DerivedData/Build/Products/<Configuration>-<sdk>/Reloc.app
 
 如果需要正常签名构建，加 `--signed`，并确保 Xcode 已配置 Team/Provisioning。
 
+**宏插件沙箱问题（受限环境必看）**
+
+Swift 宏插件（`@State`、`@Observable` 等）由 `sandbox-exec` 启动。如果构建本身已经在沙箱内运行（CI 容器、受限终端、自动化代理），嵌套 `sandbox_apply` 会失败，表现是满屏：
+
+```text
+error: external macro implementation type 'SwiftUIMacros.StateMacro' could not be found
+       for macro 'State()'; swift-plugin-server produced malformed response
+```
+
+这是环境问题，不是代码问题。`build.sh` 会自动探测：若 `sandbox-exec` 不可用，就自动追加 `-Xfrontend -disable-sandbox` 并打印提示。也可手动指定：
+
+```bash
+./scripts/build.sh -c Debug -s iphonesimulator --no-macro-sandbox
+# 或用环境变量（package-ipa.sh 等下游脚本也认）
+RELOC_NO_MACRO_SANDBOX=1 ./scripts/build.sh -c Release -s iphoneos
+```
+
+代价：宏插件不再受沙箱约束。只在自己可信的代码与 Apple 自带插件上这么做。
+
 ### 5.3 打包未签名 IPA
 
 ```bash
@@ -291,7 +310,8 @@ docs(maintenance): add build troubleshooting
 | 上游版本 | v1.0.7（已停更） |
 | Swift | 5.0（`project.yml` 指定） |
 | 部署目标 | iOS 16.0 |
-| 编译验证 | 未完成（Xcode 许可未接受，无 iOS SDK） |
+| 编译验证 | **已通过**：模拟器 Debug 与真机 Release 均 `BUILD SUCCEEDED`（2026-12-06，零警告） |
+| 共享 scheme | 已补 `Reloc.xcodeproj/xcshareddata/xcschemes/Reloc.xcscheme` |
 
 **升级适配流程见 [`docs/ios-upgrade-playbook.md`](docs/ios-upgrade-playbook.md)**：先分级（A~E 类），再按 `session_phase` 定断点，最后按私有 ABI 四步排查。
 

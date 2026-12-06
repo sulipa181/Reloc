@@ -9,6 +9,7 @@ CLEAN=0
 REGENERATE=0
 SIGNED=0
 QUIET=0
+MACRO_SANDBOX=1
 
 usage() {
   cat <<'EOF'
@@ -21,6 +22,7 @@ Options:
       --clean                           Clean before build
       --regenerate                      Run xcodegen generate first
       --signed                          Keep code signing enabled
+      --no-macro-sandbox                Run macro plugins without sandbox-exec
       --quiet                           Pass -quiet to xcodebuild
   -h, --help                            Show this help
 EOF
@@ -34,6 +36,7 @@ while [[ $# -gt 0 ]]; do
     --clean)            CLEAN=1; shift ;;
     --regenerate)       REGENERATE=1; shift ;;
     --signed)           SIGNED=1; shift ;;
+    --no-macro-sandbox) MACRO_SANDBOX=0; shift ;;
     --quiet)            QUIET=1; shift ;;
     -h|--help)          usage; exit 0 ;;
     *) printf 'Unknown option: %s\n' "$1" >&2; usage; exit 2 ;;
@@ -113,18 +116,37 @@ ARGS=(
   -project Reloc.xcodeproj
   -configuration "$CONFIG"
   -sdk "$SDK"
-  -derivedDataPath "$DERIVED"
 )
 
 if [[ -n "$SCHEME" ]]; then
-  ARGS+=(-scheme "$SCHEME" -destination "$DESTINATION")
+  ARGS+=(-scheme "$SCHEME" -destination "$DESTINATION" -derivedDataPath "$DERIVED")
 else
-  ARGS+=(-target Reloc)
+  # -derivedDataPath is only accepted together with -scheme, so aim the target
+  # build at the same output layout through SYMROOT/OBJROOT instead.
+  ARGS+=(-target Reloc
+         "SYMROOT=$DERIVED/Build/Products"
+         "OBJROOT=$DERIVED/Build/Intermediates.noindex")
   printf 'Note: no shared scheme found, building -target Reloc instead.\n'
 fi
 
 if [[ "$SIGNED" -eq 0 ]]; then
   ARGS+=(CODE_SIGNING_ALLOWED=NO)
+fi
+
+# Swift macro plugins are launched through sandbox-exec. When the build itself
+# already runs inside a sandbox (CI containers, restricted terminals, agent
+# runners), that nested apply fails and every @State/@Observable expansion breaks
+# with "swift-plugin-server produced malformed response". Detect it and opt out.
+if [[ "$MACRO_SANDBOX" -eq 1 ]] && [[ "${RELOC_NO_MACRO_SANDBOX:-0}" == "1" ]]; then
+  MACRO_SANDBOX=0
+fi
+if [[ "$MACRO_SANDBOX" -eq 1 ]] \
+  && ! sandbox-exec -p '(version 1)(allow default)' /usr/bin/true >/dev/null 2>&1; then
+  MACRO_SANDBOX=0
+  printf 'Note: nested sandbox unavailable; disabling macro plugin sandbox automatically.\n'
+fi
+if [[ "$MACRO_SANDBOX" -eq 0 ]]; then
+  ARGS+=("OTHER_SWIFT_FLAGS=\$(inherited) -Xfrontend -disable-sandbox")
 fi
 
 if [[ "$QUIET" -eq 1 ]]; then
